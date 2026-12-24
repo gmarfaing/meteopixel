@@ -292,7 +292,8 @@ jobs:
                 else -> return
               }
               sp.edit().putInt("hour", hour).putString("page", page).apply()
-              push(c)
+              android.widget.Toast.makeText(c, "Bouton : " + i.action, android.widget.Toast.LENGTH_SHORT).show()
+              try { push(c) } catch (e: Throwable) { android.widget.Toast.makeText(c, "Erreur : " + e, android.widget.Toast.LENGTH_LONG).show() }
             }
 
             companion object {
@@ -309,7 +310,7 @@ jobs:
                 val info = sp.getString("page", "day") == "info"
                 val v = RemoteViews(c.packageName, R.layout.widget)
                 val f = File(c.filesDir, "h" + hour + ".jpg")
-                val loaded = File(c.filesDir, "h0.jpg").exists()
+                val loaded = File(c.filesDir, "cache.json").exists()
                 if (!info && f.exists()) v.setImageViewBitmap(R.id.img, BitmapFactory.decodeFile(f.path))
                 v.setViewVisibility(R.id.img, if (info) View.GONE else View.VISIBLE)
                 v.setViewVisibility(R.id.list, if (info) View.VISIBLE else View.GONE)
