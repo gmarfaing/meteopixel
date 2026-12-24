@@ -35,6 +35,9 @@ function App() {
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState("")
   const [n, setN] = useState(0)
+  const [wh, setWh] = useState(HOUR)
+  const [wp, setWp] = useState(PAGE)
+  useEffect(() => { (window as any).setView = (p: string, h: number) => { setWp(p); setWh(h) } }, [])
 
   useEffect(() => {
     if (!key) return
@@ -82,7 +85,7 @@ function App() {
       const cnt: any = {}; cs.forEach((c) => (cnt[c] = (cnt[c] || 0) + 1))
       return Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0] || "clear"
     }
-    if (W && PAGE === "days") {
+      if (W && wp === "days") {
       content = (
         <div className="grid grid-cols-6 gap-1 rounded-3xl bg-[#1d2d50] p-3 text-center text-white">
           {dates.slice(1, 7).map((d) => {
@@ -102,7 +105,7 @@ function App() {
       content = (
         <PixelWeather location="Ma position" hourly={hourly} clock={24} ground={!W}
           sunrise={lit.indexOf(1) + ":00"} sunset={lit.lastIndexOf(1) + 1 + ":00"}
-          {...(W ? { hour: HOUR, onHourChange: () => {} } : { defaultHour: new Date().getHours() })} />
+          {...(W ? { hour: wh, onHourChange: () => {} } : { defaultHour: new Date().getHours() })} />
       )
     }
   } else if (error) {
