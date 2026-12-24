@@ -1,0 +1,123 @@
+name: site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Construire
+        run: |
+          mkdir -p app/src/lib && cd app
+          cat > package.json <<'EOF'
+          {"private":true,"type":"module","dependencies":{"react":"^19","react-dom":"^19","clsx":"^2","tailwind-merge":"^3"},"devDependencies":{"vite":"^6","@vitejs/plugin-react":"^4","tailwindcss":"^4","@tailwindcss/vite":"^4","typescript":"^5"}}
+          EOF
+          cat > components.json <<'EOF'
+          {"$schema":"https://ui.shadcn.com/schema.json","style":"new-york","rsc":false,"tsx":true,"tailwind":{"config":"","css":"src/index.css","baseColor":"neutral","cssVariables":true},"aliases":{"components":"@/components","utils":"@/lib/utils","ui":"@/components/ui","lib":"@/lib","hooks":"@/hooks"}}
+          EOF
+          cat > tsconfig.json <<'EOF'
+          {"compilerOptions":{"jsx":"react-jsx","baseUrl":".","paths":{"@/*":["./src/*"]}}}
+          EOF
+          cat > vite.config.js <<'EOF'
+          import { defineConfig } from "vite"
+          import react from "@vitejs/plugin-react"
+          import tailwind from "@tailwindcss/vite"
+          import { fileURLToPath } from "node:url"
+          export default defineConfig({
+            base: "./",
+            plugins: [react(), tailwind()],
+            resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+          })
+          EOF
+          cat > src/lib/utils.ts <<'EOF'
+          import { clsx, type ClassValue } from "clsx"
+          import { twMerge } from "tailwind-merge"
+          export const cn = (...i: ClassValue[]) => twMerge(clsx(i))
+          EOF
+          cat > src/index.css <<'EOF'
+          @import "tailwindcss";
+          @import url("https://fonts.googleapis.com/css2?family=Hedvig+Letters+Sans&display=swap");
+          body { margin: 0; min-height: 100vh; background: #14213d; color: #fff; }
+          EOF
+          cat > index.html <<'EOF'
+          <!doctype html>
+          <html lang="fr"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <link rel="manifest" href="manifest.webmanifest">
+          <title>Météo pixel</title></head>
+          <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>
+          EOF
+          cat > src/main.tsx <<'EOF'
+          import { useEffect, useState } from "react"
+          import { createRoot } from "react-dom/client"
+          import { PixelWeather } from "@/components/ui/chatcn/pixel-weather"
+          import "./index.css"
+
+          function temps(p: number) {
+            const r = (condition: any, label: string, intensity = 0.6) => ({ condition, label, intensity })
+            if (p <= 6) return r("clear", "Ciel clair")
+            if (p <= 12) return r("partly-cloudy", "Éclaircies")
+            if (p <= 15) return r("partly-cloudy", "Ciel voilé")
+            if (p <= 18) return r("fog", "Brouillard")
+            if (p <= 22) return r("cloudy", "Couvert")
+            if ([27, 28, 30].includes(p)) return r("storm", "Orage", 0.8)
+            if ([24, 26, 29, 32, 34].includes(p)) return r("snow", "Neige", p === 34 ? 0.3 : 0.8)
+            return r("rain", "Pluie", p === 25 ? 0.9 : p === 33 ? 0.35 : 0.6)
+          }
+
+          function App() {
+            const [key, setKey] = useState(localStorage.getItem("mbkey") || "")
+            const [data, setData] = useState<any>(null)
+            const [error, setError] = useState("")
+            const [n, setN] = useState(0)
+            useEffect(() => {
+              if (!key) return
+              setError("")
+              navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+                try {
+                  const res = await fetch("https://my.meteoblue.com/packages/basic-1h?format=json&lat=" +
+                    coords.latitude.toFixed(3) + "&lon=" + coords.longitude.toFixed(3) + "&apikey=" + key)
+                  if (!res.ok) throw new Error()
+                  const d = (await res.json()).data_1h
+                  const hourly = d.time.slice(0, 24).map((_: string, i: number) => ({ temp: d.temperature[i], ...temps(d.pictocode[i]) }))
+                  const day = d.isdaylight.slice(0, 24)
+                  setData({ hourly, sunrise: day.indexOf(1) + ":00", sunset: (day.lastIndexOf(1) + 1) + ":00" })
+                } catch { setError("Prévisions indisponibles") }
+              }, () => setError("Position indisponible"))
+            }, [key, n])
+            const save = (v: string) => { localStorage.setItem("mbkey", v); setKey(v) }
+            return (
+              <main className="mx-auto flex max-w-md flex-col gap-4 p-3">
+                {key ? (
+                  <PixelWeather key={data ? "ok" : "wait"} location="Ma position" {...(data || { hourly: [] })}
+                    clock={24} defaultHour={new Date().getHours()} loading={!data && !error}
+                    error={error || undefined} onRetry={() => setN(n + 1)} />
+                ) : (
+                  <input className="rounded bg-white p-3 text-black" type="password" placeholder="Colle ta clé meteoblue puis Entrée"
+                    onKeyDown={(e) => e.key === "Enter" && save(e.currentTarget.value.trim())} />
+                )}
+                {key && <button className="underline" onClick={() => save("")}>Changer la clé</button>}
+              </main>
+            )
+          }
+          createRoot(document.getElementById("root")!).render(<App />)
+          EOF
+          npm install
+          npx shadcn@latest add https://chatcn.dev/r/pixel-weather.json --yes --overwrite
+          npx vite build
+          cp ../manifest.webmanifest ../icon-*.png dist/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: app/dist
+      - uses: actions/deploy-pages@v4
