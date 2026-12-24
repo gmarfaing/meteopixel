@@ -44,8 +44,8 @@ jobs:
               applicationId = "app.meteopixel"
               minSdk = 26
               targetSdk = 34
-              versionCode = 1
-              versionName = "1.0"
+              versionCode = 2
+              versionName = "1.1"
             }
             compileOptions {
               sourceCompatibility = JavaVersion.VERSION_17
@@ -136,7 +136,8 @@ jobs:
               w.settings.domStorageEnabled = true
               w.settings.setGeolocationEnabled(true)
               w.webChromeClient = object : WebChromeClient() {
-                override fun onGeolocationPermissionsShowPrompt(o: String?, c: GeolocationPermissions.Callback?) { c?.invoke(o, true, false) }              }
+                override fun onGeolocationPermissionsShowPrompt(o: String?, c: GeolocationPermissions.Callback?) { c?.invoke(o, true, false) }
+              }
               w.loadUrl(SITE)
             }
           }
@@ -156,6 +157,7 @@ jobs:
           import android.webkit.WebView
           import android.webkit.WebViewClient
           import android.widget.FrameLayout
+          import android.widget.Toast
           import java.io.File
           import java.util.Calendar
 
@@ -166,18 +168,9 @@ jobs:
 
             override fun onCreate(b: Bundle?) {
               super.onCreate(b)
-              val sp = getSharedPreferences("w", 0)
               val now = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-              var hour = sp.getInt("hour", now)
-              var page = sp.getString("page", "day")!!
-              var refresh = false
-              when (intent.getStringExtra("cmd")) {
-                "prev" -> hour = maxOf(0, hour - 1)
-                "next" -> hour = minOf(23, hour + 1)
-                "page" -> page = if (page == "day") "days" else "day"
-                "refresh" -> { hour = now; refresh = true }
-              }
-              sp.edit().putInt("hour", hour).putString("page", page).apply()
+              getSharedPreferences("w", 0).edit().putInt("hour", now).putString("page", "day").apply()
+              Toast.makeText(this, "Actualisation en cours, environ 20 s…", Toast.LENGTH_LONG).show()
 
               val d = resources.displayMetrics.density
               val root = FrameLayout(this)
@@ -189,32 +182,47 @@ jobs:
               web.settings.domStorageEnabled = true
               web.settings.setGeolocationEnabled(true)
               web.webChromeClient = object : WebChromeClient() {
-                override fun onGeolocationPermissionsShowPrompt(o: String?, c: GeolocationPermissions.Callback?) { c?.invoke(o, true, false) }              }
+                override fun onGeolocationPermissionsShowPrompt(o: String?, c: GeolocationPermissions.Callback?) { c?.invoke(o, true, false) }
+              }
               web.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(v: WebView, u: String) { poll() }
               }
-              web.loadUrl(SITE + "?w=1&p=" + page + "&hour=" + hour + "&refresh=" + (if (refresh) 1 else 0))
+              web.loadUrl(SITE + "?w=1&hour=" + now + "&refresh=1")
             }
 
             private fun poll() {
               web.evaluateJavascript("document.body.dataset.ready||''") { r ->
-                if (r == "\"1\"" || tries > 40) h.postDelayed({ capture() }, 1500)
+                if (r == "\"1\"" || tries > 40) h.postDelayed({ step(0) }, 1500)
                 else { tries++; h.postDelayed({ poll() }, 500) }
               }
             }
 
-            private fun capture() {
+            private fun step(i: Int) {
+              val js = if (i < 24) "setView('day'," + i + ")" else "setView('days',0)"
+              web.evaluateJavascript(js, null)
+              h.postDelayed({
+                shot(if (i < 24) "h" + i + ".jpg" else "days.jpg") {
+                  if (i < 24) step(i + 1) else done()
+                }
+              }, 800)
+            }
+
+            private fun shot(name: String, next: () -> Unit) {
               val loc = IntArray(2)
               web.getLocationInWindow(loc)
               val bmp = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
               val rect = Rect(loc[0], loc[1], loc[0] + web.width, loc[1] + web.height)
               PixelCopy.request(window, rect, bmp, { r ->
                 if (r == PixelCopy.SUCCESS) {
-                  File(filesDir, "last.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                  WeatherWidget.push(this)
+                  File(filesDir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                 }
-                finish()
+                next()
               }, h)
+            }
+
+            private fun done() {
+              WeatherWidget.push(this)
+              finish()
             }
 
             override fun onDestroy() { web.destroy(); super.onDestroy() }
@@ -232,26 +240,47 @@ jobs:
           import android.graphics.BitmapFactory
           import android.widget.RemoteViews
           import java.io.File
+          import java.util.Calendar
 
           class WeatherWidget : AppWidgetProvider() {
             override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) { push(c) }
 
+            override fun onReceive(c: Context, i: Intent) {
+              super.onReceive(c, i)
+              val sp = c.getSharedPreferences("w", 0)
+              var hour = sp.getInt("hour", Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+              var page = sp.getString("page", "day")!!
+              when (i.action) {
+                "app.meteopixel.prev" -> hour = maxOf(0, hour - 1)
+                "app.meteopixel.next" -> hour = minOf(23, hour + 1)
+                "app.meteopixel.page" -> page = if (page == "day") "days" else "day"
+                else -> return
+              }
+              sp.edit().putInt("hour", hour).putString("page", page).apply()
+              push(c)
+            }
+
             companion object {
-              private fun pi(c: Context, code: Int, cmd: String): PendingIntent {
-                val i = Intent(c, RenderActivity::class.java).setAction(cmd).putExtra("cmd", cmd)
-                return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+              private fun bc(c: Context, code: Int, action: String): PendingIntent {
+                val i = Intent(c, WeatherWidget::class.java).setAction(action)
+                return PendingIntent.getBroadcast(c, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
               }
 
               fun push(c: Context) {
                 val m = AppWidgetManager.getInstance(c)
                 val ids = m.getAppWidgetIds(ComponentName(c, WeatherWidget::class.java))
+                val sp = c.getSharedPreferences("w", 0)
+                val hour = sp.getInt("hour", Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+                val page = sp.getString("page", "day")!!
                 val v = RemoteViews(c.packageName, R.layout.widget)
-                val f = File(c.filesDir, "last.png")
+                val f = File(c.filesDir, if (page == "days") "days.jpg" else "h" + hour + ".jpg")
                 if (f.exists()) v.setImageViewBitmap(R.id.img, BitmapFactory.decodeFile(f.path))
-                v.setOnClickPendingIntent(R.id.prev, pi(c, 1, "prev"))
-                v.setOnClickPendingIntent(R.id.next, pi(c, 2, "next"))
-                v.setOnClickPendingIntent(R.id.page, pi(c, 3, "page"))
-                v.setOnClickPendingIntent(R.id.refresh, pi(c, 4, "refresh"))
+                v.setTextViewText(R.id.page, if (page == "days") "Jour" else "Jours")
+                v.setOnClickPendingIntent(R.id.prev, bc(c, 1, "app.meteopixel.prev"))
+                v.setOnClickPendingIntent(R.id.next, bc(c, 2, "app.meteopixel.next"))
+                v.setOnClickPendingIntent(R.id.page, bc(c, 3, "app.meteopixel.page"))
+                val ri = Intent(c, RenderActivity::class.java)
+                v.setOnClickPendingIntent(R.id.refresh, PendingIntent.getActivity(c, 4, ri, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 val open = PendingIntent.getActivity(c, 5, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
                 v.setOnClickPendingIntent(R.id.img, open)
                 m.updateAppWidget(ids, v)
