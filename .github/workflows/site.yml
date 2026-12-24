@@ -113,6 +113,7 @@ jobs:
           }
           createRoot(document.getElementById("root")!).render(<App />)
           EOF
+          cp ../main.tsx src/main.tsx
           npm install
           npx shadcn@latest add https://chatcn.dev/r/pixel-weather.json --yes --overwrite
           npx vite build
