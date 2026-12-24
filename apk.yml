@@ -1,0 +1,270 @@
+name: apk
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Écrire le projet
+        run: |
+          mkdir -p android/app/src/main/java/app/meteopixel android/app/src/main/res/layout android/app/src/main/res/xml
+          cd android
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "MeteoPixel"
+          include(":app")
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+            id("com.android.application") version "8.5.2" apply false
+            id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          echo "org.gradle.jvmargs=-Xmx2g" > gradle.properties
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+            id("com.android.application")
+            id("org.jetbrains.kotlin.android")
+          }
+          android {
+            namespace = "app.meteopixel"
+            compileSdk = 34
+            defaultConfig {
+              applicationId = "app.meteopixel"
+              minSdk = 26
+              targetSdk = 34
+              versionCode = 1
+              versionName = "1.0"
+            }
+            compileOptions {
+              sourceCompatibility = JavaVersion.VERSION_17
+              targetCompatibility = JavaVersion.VERSION_17
+            }
+            kotlinOptions { jvmTarget = "17" }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+            <application android:label="Météo pixel" android:icon="@android:drawable/ic_menu_compass"
+                android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <activity android:name=".RenderActivity" android:exported="false"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar"
+                  android:excludeFromRecents="true" android:taskAffinity=""/>
+              <receiver android:name=".WeatherWidget" android:exported="true">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info"/>
+              </receiver>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/xml/widget_info.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="250dp" android:minHeight="250dp"
+              android:targetCellWidth="4" android:targetCellHeight="4"
+              android:resizeMode="horizontal|vertical" android:updatePeriodMillis="0"
+              android:initialLayout="@layout/widget"/>
+          EOF
+          cat > app/src/main/res/layout/widget.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="vertical" android:background="#14213d">
+            <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+              <TextView android:layout_width="match_parent" android:layout_height="match_parent"
+                  android:gravity="center" android:textColor="#ffffff" android:padding="12dp"
+                  android:text="Ouvre l’appli, saisis ta clé, puis touche ↻"/>
+              <ImageView android:id="@+id/img" android:layout_width="match_parent"
+                  android:layout_height="match_parent" android:scaleType="fitCenter"/>
+            </FrameLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="44dp" android:orientation="horizontal">
+              <TextView android:id="@+id/prev" android:layout_width="0dp" android:layout_height="match_parent"
+                  android:layout_weight="1" android:gravity="center" android:text="◀"
+                  android:textSize="22sp" android:textColor="#ffd166"/>
+              <TextView android:id="@+id/next" android:layout_width="0dp" android:layout_height="match_parent"
+                  android:layout_weight="1" android:gravity="center" android:text="▶"
+                  android:textSize="22sp" android:textColor="#ffd166"/>
+              <TextView android:id="@+id/page" android:layout_width="0dp" android:layout_height="match_parent"
+                  android:layout_weight="1" android:gravity="center" android:text="Jours"
+                  android:textSize="16sp" android:textColor="#ffd166"/>
+              <TextView android:id="@+id/refresh" android:layout_width="0dp" android:layout_height="match_parent"
+                  android:layout_weight="1" android:gravity="center" android:text="↻"
+                  android:textSize="26sp" android:textColor="#ffd166"/>
+            </LinearLayout>
+          </LinearLayout>
+          EOF
+          cat > app/src/main/java/app/meteopixel/MainActivity.kt <<'EOF'
+          package app.meteopixel
+
+          import android.Manifest
+          import android.app.Activity
+          import android.os.Bundle
+          import android.webkit.GeolocationPermissions
+          import android.webkit.WebChromeClient
+          import android.webkit.WebView
+
+          const val SITE = "https://gmarfaing.github.io/meteopixel/"
+
+          class MainActivity : Activity() {
+            override fun onCreate(b: Bundle?) {
+              super.onCreate(b)
+              requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+              val w = WebView(this)
+              setContentView(w)
+              w.settings.javaScriptEnabled = true
+              w.settings.domStorageEnabled = true
+              w.settings.setGeolocationEnabled(true)
+              w.webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationShowPrompt(o: String, c: GeolocationPermissions.Callback) { c.invoke(o, true, false) }
+              }
+              w.loadUrl(SITE)
+            }
+          }
+          EOF
+          cat > app/src/main/java/app/meteopixel/RenderActivity.kt <<'EOF'
+          package app.meteopixel
+
+          import android.app.Activity
+          import android.graphics.Bitmap
+          import android.graphics.Rect
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.PixelCopy
+          import android.webkit.GeolocationPermissions
+          import android.webkit.WebChromeClient
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.FrameLayout
+          import java.io.File
+          import java.util.Calendar
+
+          class RenderActivity : Activity() {
+            private lateinit var web: WebView
+            private val h = Handler(Looper.getMainLooper())
+            private var tries = 0
+
+            override fun onCreate(b: Bundle?) {
+              super.onCreate(b)
+              val sp = getSharedPreferences("w", 0)
+              val now = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+              var hour = sp.getInt("hour", now)
+              var page = sp.getString("page", "day")!!
+              var refresh = false
+              when (intent.getStringExtra("cmd")) {
+                "prev" -> hour = maxOf(0, hour - 1)
+                "next" -> hour = minOf(23, hour + 1)
+                "page" -> page = if (page == "day") "days" else "day"
+                "refresh" -> { hour = now; refresh = true }
+              }
+              sp.edit().putInt("hour", hour).putString("page", page).apply()
+
+              val d = resources.displayMetrics.density
+              val root = FrameLayout(this)
+              setContentView(root)
+              web = WebView(this)
+              web.setBackgroundColor(0xFF14213D.toInt())
+              root.addView(web, FrameLayout.LayoutParams((360 * d).toInt(), (380 * d).toInt()))
+              web.settings.javaScriptEnabled = true
+              web.settings.domStorageEnabled = true
+              web.settings.setGeolocationEnabled(true)
+              web.webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationShowPrompt(o: String, c: GeolocationPermissions.Callback) { c.invoke(o, true, false) }
+              }
+              web.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(v: WebView, u: String) { poll() }
+              }
+              web.loadUrl(SITE + "?w=1&p=" + page + "&hour=" + hour + "&refresh=" + (if (refresh) 1 else 0))
+            }
+
+            private fun poll() {
+              web.evaluateJavascript("document.body.dataset.ready||''") { r ->
+                if (r == "\"1\"" || tries > 40) h.postDelayed({ capture() }, 1500)
+                else { tries++; h.postDelayed({ poll() }, 500) }
+              }
+            }
+
+            private fun capture() {
+              val loc = IntArray(2)
+              web.getLocationInWindow(loc)
+              val bmp = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
+              val rect = Rect(loc[0], loc[1], loc[0] + web.width, loc[1] + web.height)
+              PixelCopy.request(window, rect, bmp, { r ->
+                if (r == PixelCopy.SUCCESS) {
+                  File(filesDir, "last.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                  WeatherWidget.push(this)
+                }
+                finish()
+              }, h)
+            }
+
+            override fun onDestroy() { web.destroy(); super.onDestroy() }
+          }
+          EOF
+          cat > app/src/main/java/app/meteopixel/WeatherWidget.kt <<'EOF'
+          package app.meteopixel
+
+          import android.app.PendingIntent
+          import android.appwidget.AppWidgetManager
+          import android.appwidget.AppWidgetProvider
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.BitmapFactory
+          import android.widget.RemoteViews
+          import java.io.File
+
+          class WeatherWidget : AppWidgetProvider() {
+            override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) { push(c) }
+
+            companion object {
+              private fun pi(c: Context, code: Int, cmd: String): PendingIntent {
+                val i = Intent(c, RenderActivity::class.java).setAction(cmd).putExtra("cmd", cmd)
+                return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+              }
+
+              fun push(c: Context) {
+                val m = AppWidgetManager.getInstance(c)
+                val ids = m.getAppWidgetIds(ComponentName(c, WeatherWidget::class.java))
+                val v = RemoteViews(c.packageName, R.layout.widget)
+                val f = File(c.filesDir, "last.png")
+                if (f.exists()) v.setImageViewBitmap(R.id.img, BitmapFactory.decodeFile(f.path))
+                v.setOnClickPendingIntent(R.id.prev, pi(c, 1, "prev"))
+                v.setOnClickPendingIntent(R.id.next, pi(c, 2, "next"))
+                v.setOnClickPendingIntent(R.id.page, pi(c, 3, "page"))
+                v.setOnClickPendingIntent(R.id.refresh, pi(c, 4, "refresh"))
+                val open = PendingIntent.getActivity(c, 5, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                v.setOnClickPendingIntent(R.id.img, open)
+                m.updateAppWidget(ids, v)
+              }
+            }
+          }
+          EOF
+      - name: Compiler
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meteo-pixel-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
