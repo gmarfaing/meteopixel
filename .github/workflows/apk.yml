@@ -44,8 +44,8 @@ jobs:
               applicationId = "app.meteopixel"
               minSdk = 26
               targetSdk = 34
-              versionCode = 2
-              versionName = "1.1"
+              versionCode = 3
+              versionName = "1.2"
             }
             compileOptions {
               sourceCompatibility = JavaVersion.VERSION_17
@@ -75,6 +75,8 @@ jobs:
                 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
                 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info"/>
               </receiver>
+              <service android:name=".InfoService" android:exported="false"
+                  android:permission="android.permission.BIND_REMOTEVIEWS"/>
             </application>
           </manifest>
           EOF
@@ -88,17 +90,20 @@ jobs:
           EOF
           cat > app/src/main/res/layout/widget.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent" android:layout_height="match_parent"
-              android:orientation="vertical" android:background="#14213d">
-            <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
-              <TextView android:layout_width="match_parent" android:layout_height="match_parent"
-                  android:gravity="center" android:textColor="#ffffff" android:padding="12dp"
-                  android:text="Ouvre l’appli, saisis ta clé, puis touche ↻"/>
-              <ImageView android:id="@+id/img" android:layout_width="match_parent"
-                  android:layout_height="match_parent" android:scaleType="fitCenter"/>
-            </FrameLayout>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="44dp" android:orientation="horizontal">
+              android:background="#14213d">
+            <ImageView android:id="@+id/img" android:layout_width="match_parent"
+                android:layout_height="match_parent" android:scaleType="fitCenter"/>
+            <ListView android:id="@+id/list" android:layout_width="match_parent"
+                android:layout_height="match_parent" android:layout_marginBottom="44dp"
+                android:paddingTop="10dp" android:divider="@null" android:visibility="gone"/>
+            <TextView android:id="@+id/vide" android:layout_width="match_parent"
+                android:layout_height="match_parent" android:gravity="center"
+                android:textColor="#ffffff" android:padding="16dp"
+                android:text="Ouvre l’appli, saisis ta clé, puis touche ↻"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="44dp"
+                android:layout_gravity="bottom" android:orientation="horizontal">
               <TextView android:id="@+id/prev" android:layout_width="0dp" android:layout_height="match_parent"
                   android:layout_weight="1" android:gravity="center" android:text="◀"
                   android:textSize="22sp" android:textColor="#ffd166"/>
@@ -106,12 +111,26 @@ jobs:
                   android:layout_weight="1" android:gravity="center" android:text="▶"
                   android:textSize="22sp" android:textColor="#ffd166"/>
               <TextView android:id="@+id/page" android:layout_width="0dp" android:layout_height="match_parent"
-                  android:layout_weight="1" android:gravity="center" android:text="Jours"
+                  android:layout_weight="1" android:gravity="center" android:text="Infos"
                   android:textSize="16sp" android:textColor="#ffd166"/>
               <TextView android:id="@+id/refresh" android:layout_width="0dp" android:layout_height="match_parent"
                   android:layout_weight="1" android:gravity="center" android:text="↻"
                   android:textSize="26sp" android:textColor="#ffd166"/>
             </LinearLayout>
+          </FrameLayout>
+          EOF
+          cat > app/src/main/res/layout/row.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:orientation="horizontal" android:paddingLeft="18dp"
+              android:paddingRight="18dp" android:paddingTop="7dp" android:paddingBottom="7dp">
+            <TextView android:id="@+id/label" android:layout_width="0dp"
+                android:layout_height="wrap_content" android:layout_weight="1"
+                android:textSize="15sp" android:textColor="#9fb0d0"/>
+            <TextView android:id="@+id/value" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:textSize="16sp"
+                android:textStyle="bold" android:textColor="#ffffff"/>
           </LinearLayout>
           EOF
           cat > app/src/main/java/app/meteopixel/MainActivity.kt <<'EOF'
@@ -158,6 +177,7 @@ jobs:
           import android.webkit.WebViewClient
           import android.widget.FrameLayout
           import android.widget.Toast
+          import org.json.JSONTokener
           import java.io.File
           import java.util.Calendar
 
@@ -165,19 +185,20 @@ jobs:
             private lateinit var web: WebView
             private val h = Handler(Looper.getMainLooper())
             private var tries = 0
+            private var started = false
 
             override fun onCreate(b: Bundle?) {
               super.onCreate(b)
               val now = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
               getSharedPreferences("w", 0).edit().putInt("hour", now).putString("page", "day").apply()
-              Toast.makeText(this, "Actualisation en cours, environ 20 s…", Toast.LENGTH_LONG).show()
+              Toast.makeText(this, "Actualisation en cours, environ 25 s…", Toast.LENGTH_LONG).show()
 
               val d = resources.displayMetrics.density
               val root = FrameLayout(this)
               setContentView(root)
               web = WebView(this)
               web.setBackgroundColor(0xFF14213D.toInt())
-              root.addView(web, FrameLayout.LayoutParams((360 * d).toInt(), (380 * d).toInt()))
+              root.addView(web, FrameLayout.LayoutParams((360 * d).toInt(), (400 * d).toInt()))
               web.settings.javaScriptEnabled = true
               web.settings.domStorageEnabled = true
               web.settings.setGeolocationEnabled(true)
@@ -185,24 +206,37 @@ jobs:
                 override fun onGeolocationPermissionsShowPrompt(o: String?, c: GeolocationPermissions.Callback?) { c?.invoke(o, true, false) }
               }
               web.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(v: WebView, u: String) { poll() }
+                override fun onPageFinished(v: WebView, u: String) {
+                  if (!started) { started = true; poll() }
+                }
               }
               web.loadUrl(SITE + "?w=1&hour=" + now + "&refresh=1")
             }
 
             private fun poll() {
               web.evaluateJavascript("document.body.dataset.ready||''") { r ->
-                if (r == "\"1\"" || tries > 40) h.postDelayed({ step(0) }, 1500)
+                if (r == "\"1\"" || tries > 40) h.postDelayed({ export() }, 1500)
                 else { tries++; h.postDelayed({ poll() }, 500) }
               }
             }
 
+            private fun export() {
+              web.evaluateJavascript("localStorage.getItem('mbcache')") { r ->
+                if (r != null && r != "null") {
+                  try {
+                    val s = JSONTokener(r).nextValue() as String
+                    File(filesDir, "cache.json").writeText(s)
+                  } catch (e: Exception) { }
+                }
+                step(0)
+              }
+            }
+
             private fun step(i: Int) {
-              val js = if (i < 24) "setView('day'," + i + ")" else "setView('days',0)"
-              web.evaluateJavascript(js, null)
+              web.evaluateJavascript("setView(" + i + ")", null)
               h.postDelayed({
-                shot(if (i < 24) "h" + i + ".jpg" else "days.jpg") {
-                  if (i < 24) step(i + 1) else done()
+                shot("h" + i + ".jpg") {
+                  if (i < 23) step(i + 1) else done()
                 }
               }, 800)
             }
@@ -238,6 +272,7 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.graphics.BitmapFactory
+          import android.view.View
           import android.widget.RemoteViews
           import java.io.File
           import java.util.Calendar
@@ -253,7 +288,7 @@ jobs:
               when (i.action) {
                 "app.meteopixel.prev" -> hour = maxOf(0, hour - 1)
                 "app.meteopixel.next" -> hour = minOf(23, hour + 1)
-                "app.meteopixel.page" -> page = if (page == "day") "days" else "day"
+                "app.meteopixel.page" -> page = if (page == "day") "info" else "day"
                 else -> return
               }
               sp.edit().putInt("hour", hour).putString("page", page).apply()
@@ -271,11 +306,16 @@ jobs:
                 val ids = m.getAppWidgetIds(ComponentName(c, WeatherWidget::class.java))
                 val sp = c.getSharedPreferences("w", 0)
                 val hour = sp.getInt("hour", Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
-                val page = sp.getString("page", "day")!!
+                val info = sp.getString("page", "day") == "info"
                 val v = RemoteViews(c.packageName, R.layout.widget)
-                val f = File(c.filesDir, if (page == "days") "days.jpg" else "h" + hour + ".jpg")
-                if (f.exists()) v.setImageViewBitmap(R.id.img, BitmapFactory.decodeFile(f.path))
-                v.setTextViewText(R.id.page, if (page == "days") "Jour" else "Jours")
+                val f = File(c.filesDir, "h" + hour + ".jpg")
+                val loaded = File(c.filesDir, "h0.jpg").exists()
+                if (!info && f.exists()) v.setImageViewBitmap(R.id.img, BitmapFactory.decodeFile(f.path))
+                v.setViewVisibility(R.id.img, if (info) View.GONE else View.VISIBLE)
+                v.setViewVisibility(R.id.list, if (info) View.VISIBLE else View.GONE)
+                v.setViewVisibility(R.id.vide, if (loaded) View.GONE else View.VISIBLE)
+                v.setRemoteAdapter(R.id.list, Intent(c, InfoService::class.java))
+                v.setTextViewText(R.id.page, if (info) "Météo" else "Infos")
                 v.setOnClickPendingIntent(R.id.prev, bc(c, 1, "app.meteopixel.prev"))
                 v.setOnClickPendingIntent(R.id.next, bc(c, 2, "app.meteopixel.next"))
                 v.setOnClickPendingIntent(R.id.page, bc(c, 3, "app.meteopixel.page"))
@@ -284,14 +324,80 @@ jobs:
                 val open = PendingIntent.getActivity(c, 5, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
                 v.setOnClickPendingIntent(R.id.img, open)
                 m.updateAppWidget(ids, v)
+                m.notifyAppWidgetViewDataChanged(ids, R.id.list)
               }
             }
           }
           EOF
-      - name: Compiler
-        working-directory: android
-        run: gradle assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: meteo-pixel-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          cat > app/src/main/java/app/meteopixel/InfoService.kt <<'EOF'
+          package app.meteopixel
+
+          import android.content.Context
+          import android.content.Intent
+          import android.widget.RemoteViews
+          import android.widget.RemoteViewsService
+          import org.json.JSONObject
+          import java.io.File
+          import kotlin.math.roundToInt
+
+          class InfoService : RemoteViewsService() {
+            override fun onGetViewFactory(i: Intent): RemoteViewsService.RemoteViewsFactory = InfoFactory(applicationContext)
+          }
+
+          class InfoFactory(private val c: Context) : RemoteViewsService.RemoteViewsFactory {
+            private var rows: List<Pair<String, String>> = listOf()
+
+            override fun onCreate() {}
+            override fun onDestroy() {}
+            override fun onDataSetChanged() { rows = build() }
+            override fun getCount(): Int = rows.size
+            override fun getLoadingView(): RemoteViews? = null
+            override fun getViewTypeCount(): Int = 1
+            override fun getItemId(p: Int): Long = p.toLong()
+            override fun hasStableIds(): Boolean = true
+
+            override fun getViewAt(p: Int): RemoteViews {
+              val v = RemoteViews(c.packageName, R.layout.row)
+              val a = rows[p].first
+              val b = rows[p].second
+              v.setTextViewText(R.id.label, a)
+              v.setTextViewText(R.id.value, b)
+              v.setTextColor(R.id.label, if (b.isEmpty()) 0xFFFFD166.toInt() else 0xFF9FB0D0.toInt())
+              return v
+            }
+
+            private fun emoji(p: Int): String = when {
+              p <= 6 -> "☀️"
+              p <= 15 -> "⛅"
+              p <= 18 -> "🌫️"
+              p <= 22 -> "☁️"
+              p in listOf(27, 28, 30) -> "⛈️"
+              p in listOf(24, 26, 29, 32, 34) -> "❄️"
+              else -> "🌧️"
+            }
+
+            private fun build(): List<Pair<String, String>> {
+              val f = File(c.filesDir, "cache.json")
+              if (!f.exists()) return listOf("Touche ↻ pour charger la météo" to "")
+              return try {
+                val d = JSONObject(f.readText()).getJSONObject("d")
+                val h = c.getSharedPreferences("w", 0).getInt("hour", 0)
+                fun num(k: String, i: Int): Double? {
+                  val a = d.optJSONArray(k) ?: return null
+                  return if (i >= 0 && i < a.length() && !a.isNull(i)) a.getDouble(i) else null
+                }
+                val o = mutableListOf<Pair<String, String>>()
+                o.add("Heure" to "$h h")
+                num("temperature", h)?.let { o.add("Température" to "${it.roundToInt()}°") }
+                num("felttemperature", h)?.let { o.add("Ressentie" to "${it.roundToInt()}°") }
+                num("relativehumidity", h)?.let { o.add("Humidité" to "${it.roundToInt()} %") }
+                num("windspeed", h)?.let { w ->
+                  val dir = num("winddirection", h)?.let { arrayOf("N", "NE", "E", "SE", "S", "SO", "O", "NO")[((it + 22.5) / 45).toInt() % 8] } ?: ""
+                  o.add("Vent" to "${(w * 3.6).roundToInt()} km/h $dir")
+                }
+                num("precipitation", h)?.let { o.add("Pluie" to "%.1f mm".format(it)) }
+                num("precipitation_probability", h)?.let { o.add("Risque de pluie" to "${it.roundToInt()} %") }
+                num("uvindex", h)?.let { o.add("Indice UV" to "${it.roundToInt()}") }
+                o.add("PROCHAINES HEURES" to "")
+                for (k in 1..3) {
+ 
