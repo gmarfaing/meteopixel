@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14213d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Météo pixel</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#14213d;color:#f6f4ff;font:16px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header,#bas{padding:16px}
+#t{font-size:64px;font-weight:700;line-height:1}
+canvas{width:100%;image-rendering:pixelated;display:block}
+input[type=range]{width:100%;height:44px;accent-color:#ffd166}
+input[type=password],button{font:inherit;padding:12px;border-radius:6px;border:0;width:100%;margin-top:8px}
+button{background:#ffd166;color:#14213d;font-weight:700}
+.lien{background:none;color:#f6f4ff;text-decoration:underline;font-weight:400}
+[hidden]{display:none!important}
+</style>
+<header><div id="lieu">Ma position</div><div id="t">--°</div><div id="c" aria-live="polite"></div></header>
+<canvas id="v" width="96" height="72" aria-hidden="true"></canvas>
+<div id="bas">
+ <div id="cle" hidden><label for="k">Ta clé API meteoblue</label><input id="k" type="password" autocomplete="off"><button id="ok">Enregistrer la clé</button></div>
+ <div id="heures" hidden><input id="h" type="range" min="0" max="23" aria-label="Heure"><div id="hl"></div></div>
+ <button id="maj">Actualiser</button><button class="lien" id="chg">Changer la clé</button>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const lire=()=>{try{return localStorage.getItem('mbkey')}catch(e){return null}};
+let cle=lire(),jour=[];
+const NOMS={clair:'Ciel clair',nuages:'Éclaircies',couvert:'Couvert',brouillard:'Brume ou brouillard',pluie:'Pluie',orage:'Orage',neige:'Neige'};
+function temps(p){ // pictocodes horaires meteoblue 1 à 35
+ if(p<=6)return'clair';if(p<=12)return'nuages';if(p<=18)return'brouillard';if(p<=22)return'couvert';
+ if([24,26,29,32,34].includes(p))return'neige';if([27,28,30].includes(p))return'orage';return'pluie';}
+function dessin(){
+ const x=$('v').getContext('2d'),i=+$('h').value,d=jour[i]||{p:1,jour:1,h:12};
+ const m=temps(d.p),r=(c,a,b,w,h)=>{x.fillStyle=c;x.fillRect(a,b,w,h)};
+ const gris=!['clair','nuages'].includes(m);
+ const crepuscule=jour.length&&[i-1,i+1].some(j=>jour[j]&&jour[j].jour!==d.jour);
+ const ciel=!d.jour?'#1b2350':gris?'#7d8aa3':crepuscule?'#f4976c':'#6ec6f0';
+ r(ciel,0,0,96,72);
+ if(!d.jour)for(let s=0;s<30;s++)r('#fff',(s*37)%96,(s*23)%34,1,1);
+ if(!gris){const a=8+(d.h%12)*6,b=8+Math.abs(d.h%12-6)*2,c=d.jour?'#ffd166':'#e8e8f0';r(c,a,b+1,8,6);r(c,a+1,b,6,8)}
+ const n={clair:0,nuages:2,brouillard:2}[m]??5;
+ for(let k=0;k<n;k++){const a=(k*23+i*2)%110-10,b=6+(k%3)*7,c=gris?'#c3c9d8':'#fff';r(c,a,b+3,18,4);r(c,a+4,b,9,4)}
+ const neige=m==='neige';
+ for(let a=0;a<96;a++){const h=12+Math.round(6*Math.sin(a/13));r(neige?'#dfe7f5':d.jour?'#5a9367':'#27463f',a,52-h,1,h)}
+ r(d.jour?'#3d7ea6':'#22466b',0,52,96,20);
+ for(let k=0;k<14;k++)r('#ffffff55',(k*29+i*3)%90,55+(k*7)%15,5,1);
+ if(m==='pluie'||m==='orage')for(let k=0;k<60;k++)r('#d6e8ff',(k*17)%96,(k*31)%66,1,3);
+ if(neige)for(let k=0;k<60;k++)r('#fff',(k*19)%96,(k*31)%68,1,1);
+ if(m==='orage'){r('#ffe66d',60,22,3,8);r('#ffe66d',57,29,3,8)}
+ if(m==='brouillard')for(let b=30;b<60;b+=6)r('#ffffff88',0,b,96,3);
+ if(jour.length){$('t').textContent=Math.round(d.t)+'°';$('c').textContent=NOMS[m];$('hl').textContent=d.h+' h'}
+}
+async function charger(){
+ $('cle').hidden=!!cle;if(!cle)return;
+ $('c').textContent='Recherche de ta position…';
+ navigator.geolocation.getCurrentPosition(async({coords})=>{
+  $('c').textContent='Chargement des prévisions…';
+  try{
+   const q=new URLSearchParams({lat:coords.latitude.toFixed(3),lon:coords.longitude.toFixed(3),apikey:cle,format:'json'});
+   const rep=await fetch('https://my.meteoblue.com/packages/basic-1h?'+q);
+   if(!rep.ok)throw new Error('meteoblue a refusé la demande (code '+rep.status+'). Vérifie la clé.');
+   const s=(await rep.json()).data_1h;
+   jour=s.time.slice(0,24).map((t,i)=>({h:+t.slice(11,13),t:s.temperature[i],p:s.pictocode[i],jour:s.isdaylight[i]}));
+   $('heures').hidden=false;$('h').max=jour.length-1;$('h').value=new Date().getHours();
+   $('lieu').textContent='Ma position, aujourd’hui';dessin();
+  }catch(e){$('c').textContent=e instanceof TypeError?'Connexion à meteoblue impossible : réseau coupé ou appel bloqué par le navigateur.':e.message}
+ },e=>{$('c').textContent='Position indisponible. Autorise la localisation pour ce site, puis actualise.'},{timeout:15000});
+}
+$('ok').onclick=()=>{const v=$('k').value.trim();if(!v)return;cle=v;try{localStorage.setItem('mbkey',v)}catch(e){}charger()};
+$('chg').onclick=()=>{cle=null;$('cle').hidden=false};
+$('maj').onclick=charger;$('h').oninput=dessin;
+dessin();charger();
+</script>
+</html>
