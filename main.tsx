@@ -1,14 +1,11 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { PixelWeather } from "@/components/ui/chatcn/pixel-weather"
 import "./index.css"
 
 const q = new URLSearchParams(location.search)
 const W = q.has("w")
-const PAGE = q.get("p") || "day"
 const HOUR = Number(q.get("hour") ?? new Date().getHours())
-const RANK: any = { clear: 0, "partly-cloudy": 1, cloudy: 2, fog: 3, rain: 4, snow: 5, storm: 6 }
-const EMOJI: any = { clear: "☀️", "partly-cloudy": "⛅", cloudy: "☁️", fog: "🌫️", rain: "🌧️", snow: "❄️", storm: "⛈️" }
 
 function temps(p: number) {
   const r = (condition: any, label: string, intensity = 0.6) => ({ condition, label, intensity })
@@ -36,8 +33,9 @@ function App() {
   const [error, setError] = useState("")
   const [n, setN] = useState(0)
   const [wh, setWh] = useState(HOUR)
-  const [wp, setWp] = useState(PAGE)
-  useEffect(() => { (window as any).setView = (p: string, h: number) => { setWp(p); setWh(h) } }, [])
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => { (window as any).setView = (h: number) => setWh(h) }, [])
 
   useEffect(() => {
     if (!key) return
@@ -64,6 +62,17 @@ function App() {
 
   useEffect(() => { if (!key || data || error) document.body.dataset.ready = "1" }, [key, data, error])
 
+  useLayoutEffect(() => {
+    const b = box.current
+    if (!W || !b) return
+    b.style.zoom = "1"
+    const c = b.firstElementChild as HTMLElement | null
+    if (!c) return
+    const r = c.getBoundingClientRect()
+    const s = Math.min((innerWidth - 16) / r.width, (innerHeight - 72) / r.height)
+    if (isFinite(s) && s > 0) b.style.zoom = String(s)
+  }, [data])
+
   const save = (v: string) => { localStorage.setItem("mbkey", v); setKey(v) }
   let content: any = null
 
@@ -72,48 +81,23 @@ function App() {
       onKeyDown={(e) => e.key === "Enter" && save(e.currentTarget.value.trim())} />
   } else if (data) {
     const t: string[] = data.time
-    const dates = [...new Set(t.map((s) => s.slice(0, 10)))]
-    const idx = (d: string) => t.map((s, i) => (s.startsWith(d) ? i : -1)).filter((i) => i >= 0)
-    const today = idx(dates[0]).slice(0, 24)
+    const first = t[0].slice(0, 10)
+    const today = t.map((s, i) => (s.startsWith(first) ? i : -1)).filter((i) => i >= 0).slice(0, 24)
     const hourly = today.map((i) => ({ temp: data.temperature[i], ...temps(data.pictocode[i]) }))
     const lit = today.map((i) => data.isdaylight[i])
-    const resume = (ix: number[]) => {
-      const cs = ix.filter((i) => { const h = +t[i].slice(11, 13); return h >= 7 && h <= 21 })
-        .map((i) => temps(data.pictocode[i]).condition as string)
-      const bad = cs.filter((c) => RANK[c] >= 4)
-      if (bad.length >= 3) return bad.sort((a, b) => RANK[b] - RANK[a])[0]
-      const cnt: any = {}; cs.forEach((c) => (cnt[c] = (cnt[c] || 0) + 1))
-      return Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0] || "clear"
-    }
-      if (W && wp === "days") {
-      content = (
-        <div className="grid grid-cols-6 gap-1 rounded-3xl bg-[#1d2d50] p-3 text-center text-white">
-          {dates.slice(1, 7).map((d) => {
-            const ix = idx(d), tt = ix.map((i) => data.temperature[i])
-            return (
-              <div key={d} className="flex flex-col items-center gap-2 py-2">
-                <div className="text-sm uppercase opacity-80">{new Date(d + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "short" }).replace(".", "")}</div>
-                <div className="text-3xl">{EMOJI[resume(ix)]}</div>
-                <div className="text-base font-bold">{Math.round(Math.max(...tt))}°</div>
-                <div className="text-base opacity-70">{Math.round(Math.min(...tt))}°</div>
-              </div>
-            )
-          })}
-        </div>
-      )
-    } else {
-      content = (
+    content = (
+      <div ref={box}>
         <PixelWeather location="Ma position" hourly={hourly} clock={24} ground={!W}
           sunrise={lit.indexOf(1) + ":00"} sunset={lit.lastIndexOf(1) + 1 + ":00"}
           {...(W ? { hour: wh, onHourChange: () => {} } : { defaultHour: new Date().getHours() })} />
-      )
-    }
+      </div>
+    )
   } else if (error) {
     content = <div>{error}</div>
   }
 
   return (
-    <main className={W ? "flex min-h-screen flex-col justify-center p-2" : "mx-auto flex max-w-md flex-col gap-4 p-3"}>
+    <main className={W ? "flex h-screen flex-col items-center justify-start p-2" : "mx-auto flex max-w-md flex-col gap-4 p-3"}>
       {content}
       {!W && key && <button className="underline" onClick={() => setN(n + 1)}>Actualiser</button>}
       {!W && key && <button className="underline" onClick={() => save("")}>Changer la clé</button>}
